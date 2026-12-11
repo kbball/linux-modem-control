@@ -10,6 +10,8 @@ All notable changes are listed here, newest first. The format follows [Keep a Ch
 - CI: Python tests with an 80% coverage gate, shellcheck, and the real GTK window under Xvfb.
 
 ### Fixed
+- The app-menu launcher written by `make app-install` now uses the absolute path of `linux-modem-control`, so it starts from the menu even when the desktop session does not have `~/.local/bin` on its PATH. The icon cache is refreshed too.
+- `make app-install` failed with "No module named pip" on systems without pip. It now uses pipx (with system site packages, so the distribution's GTK bindings are visible) when present, falls back to `pip --user`, and otherwise says which package to install. It runs `pipx ensurepath` and warns when `~/.local/bin` is not on your PATH.
 - `doctor` named the udev rule as `packaging/udev/99-linux-modem-control.rules`; the file is `packaging/99-linux-modem-control.rules`.
 
 ### Security
