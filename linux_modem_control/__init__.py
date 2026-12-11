@@ -10,7 +10,12 @@ def _version() -> str:
             return p.read_text().strip()
         except OSError:
             continue
-    return "0.0.0"
+    try:  # an installed copy (pipx, pip) has no VERSION file beside it; the package metadata carries it
+        from importlib.metadata import version
+
+        return version("linux-modem-control")
+    except Exception:
+        return "0.0.0"
 
 
 __version__ = _version()
