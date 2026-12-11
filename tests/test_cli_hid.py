@@ -1,4 +1,6 @@
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -69,7 +71,10 @@ def test_doctor_flags_an_unwritable_ptt_device(monkeypatch, capsys):
     paths.pat_config().parent.mkdir(parents=True)
     paths.pat_config().touch()
     assert cli.cmd_doctor(None) == 1
-    assert "BLOCKED PTT /dev/hidraw3" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "BLOCKED PTT /dev/hidraw3" in out
+    rule = re.search(r"install (\S+\.rules)", out).group(1)   # the file the message tells people to install must exist
+    assert (Path(__file__).resolve().parent.parent / rule).is_file()
 
 
 def test_devices_lists_everything(monkeypatch, capsys, cards):

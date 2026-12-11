@@ -120,7 +120,7 @@ def cmd_doctor(store: SettingsStore | None) -> int:
         print("note    no CM108 hidraw device found (fine for audio-keyed interfaces or CAT PTT)")
     for h in cm:
         print(f"{'ok     ' if h.writable else 'BLOCKED'} PTT {h.label}" + ("" if h.writable else
-              "  (not writable: install packaging/udev/99-linux-modem-control.rules, see docs/permissions.md)"))
+              "  (not writable: install packaging/99-linux-modem-control.rules, see docs/permissions.md)"))
         bad += not h.writable
     if not shutil.which("amixer"):
         print("note    amixer not found: card volumes cannot be read or set (install alsa-utils)")
