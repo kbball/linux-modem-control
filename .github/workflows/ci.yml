@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# PR runs are cancelled when superseded; runs on main never are.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest pytest-cov ruff
+      - name: Lint
+        run: |
+          ruff check linux_modem_control tests
+          python -m compileall -q linux_modem_control
+      - name: Test (fails under 80% coverage)
+        run: python -m pytest -q --cov --cov-report=term-missing
+      - name: Version and changelog
+        run: scripts/check-version.sh
+
+  shell:
+    name: Shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck -x -S warning scripts/*.sh
+      - name: Generated install scripts are valid bash
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from linux_modem_control import installer
+          from linux_modem_control.settings import Service
+          for s in Service:
+              subprocess.run(["bash", "-n", "-c", installer.script_for(s)], check=True)
+              print("ok", s.value)
+          PY
+
+  gui:
+    name: GUI
+    # The real GTK 4 / libadwaita window, built under a virtual display. Uses the distribution's PyGObject.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install GTK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-gi python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 xvfb \
+            libgtk-4-1 libadwaita-1-0 adwaita-icon-theme dbus-x11
+      - name: UI tests under Xvfb
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 -m pytest -q tests/test_ui_smoke.py -rs
