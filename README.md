@@ -32,8 +32,8 @@ The sound card is shared: only one modem runs at a time.
 
 ```
 git clone https://github.com/w4kib/linux-modem-control && cd linux-modem-control
-make app-install          # pip --user, plus a launcher and icon under ~/.local   (or just: make run)
-linux-modem-control       # opens the app
+make app-install          # pipx (or pip --user), plus a launcher and icon under ~/.local   (or just: make run)
+linux-modem-control       # opens the app (open a new terminal first if the command is not found: ~/.local/bin must be on your PATH)
 ```
 
 In the app, set your call sign and locator (Pat > Settings), pick your sound card (Audio), press **Install** on each program you want, then **Start**.
