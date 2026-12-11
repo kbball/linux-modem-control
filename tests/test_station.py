@@ -602,3 +602,19 @@ def test_shutdown_waits_for_programs_to_exit(store):
     stn.shutdown(timeout=2)
     assert Slow.polls >= 3 and FakeProc.instances[0].stops == 1
     stn.shutdown(timeout=0)    # nothing waited on: returns at once
+
+
+def test_shutdown_kills_what_outlives_the_deadline(store):
+    stn = make(store)
+
+    class Stuck(FakeProc):
+        is_running = True
+        kills = 0
+
+        def kill(self): Stuck.kills += 1
+
+    stuck = Stuck()
+    stn._procs[Service.DIREWOLF] = stuck
+    stn._tone_proc = Stuck()
+    stn.shutdown(timeout=0.1)
+    assert Stuck.kills == 2   # its stop() escalation would never fire: those timers die with the app

@@ -32,10 +32,35 @@ def is_executable(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def _ancestors(path: str) -> list[str]:
+    out, d = [], os.path.dirname(path)
+    while True:
+        out.append(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            return out
+        d = parent
+
+
+def _is_safe_dir(d: str) -> bool:
+    """Owned by you or root, and not writable by group or others unless the sticky bit stops them renaming or
+    replacing what they do not own (as on /tmp)."""
+    try:
+        st = os.stat(d)
+    except OSError:
+        return False
+    if st.st_uid not in (os.getuid(), 0):
+        return False
+    return not (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX)
+
+
 def is_trusted_program(path: str) -> bool:
-    """A program path from the settings is only used when other accounts cannot have swapped it: it must be owned
-    by you or root, not writable by group or others, and not in a world-writable directory without the sticky bit.
+    """A program path from the settings is only used when other accounts cannot have swapped it: the program must
+    be owned by you or root and not writable by group or others, and every folder on the way to it must be safe
+    (see `_is_safe_dir`), both along the path as written and along the path its symlinks resolve to. Checking only
+    the target would let whoever controls the folder holding a symlink repoint it after the check.
     A path that does not exist passes here (the caller reports it as missing)."""
+    given = os.path.abspath(path)
     real = os.path.realpath(path)
     try:
         st = os.stat(real)
@@ -43,16 +68,13 @@ def is_trusted_program(path: str) -> bool:
         return True
     if st.st_uid not in (os.getuid(), 0) or st.st_mode & 0o022:
         return False
-    try:
-        dm = os.stat(os.path.dirname(real)).st_mode
-    except OSError:
-        return True
-    return not (dm & 0o002 and not dm & stat.S_ISVTX)
+    return all(_is_safe_dir(d) for d in {*_ancestors(given), *_ancestors(real)})
 
 
 def untrusted_message(name: str, path: str) -> str:
     return (f"The {name} path in Settings ({path}) is not trusted: it must be owned by you, not writable by other "
-            "users, and not in a world-writable folder. Fix its permissions (chmod go-w) or clear the path.")
+            "users, and every folder on the way to it (and to where a symlink points) must be owned by you or root and "
+            "not writable by other users. Fix the permissions (chmod go-w) or clear the path.")
 
 
 def require_trusted(name: str, override: str, file_exists: Callable[[str], bool] = is_executable,
@@ -70,7 +92,8 @@ def find(name: str, override: str, file_exists: Callable[[str], bool] = is_execu
     if override:
         o = os.path.expanduser(override)
         return o if file_exists(o) and trusted(o) else None
-    path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d] if dirs is None else []
+    # Relative PATH entries ("." or "bin") would resolve against whatever folder the app was started from.
+    path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)] if dirs is None else []
     for d in [*(dirs if dirs is not None else search_dirs()), *path_dirs]:
         p = os.path.join(d, name)
         if file_exists(p):
@@ -177,15 +200,28 @@ def tone_spec(service: Service, s: Settings, tone: DirewolfTone = DirewolfTone.A
               freq_hz: int = 1000, level: float = 1.0, *, direwolf_conf: str | None = None,
               cards: list[audio.Card] | None = None, file_exists: Callable[[str], bool] = is_executable,
               trusted: Callable[[str], bool] = is_trusted_program) -> LaunchSpec:
-    """The command that keys the radio and plays a test tone. Direwolf's runs until interrupted; VardeFM's ends
-    by itself."""
+    """The command that keys the radio and plays a test tone, run under coreutils `timeout` so it ends on time
+    even if the app is gone: Direwolf's -x runs until interrupted, and VardeFM's ends by itself (the limit is a
+    backstop). `timeout` sends SIGINT first, as Ctrl-C, so the program releases PTT, then SIGKILL."""
     direwolf_conf = direwolf_conf or str(paths.direwolf_conf())
     if service is Service.DIREWOLF:
-        return LaunchSpec(_exe(service, s, file_exists, trusted), ["-t", "0", "-c", direwolf_conf, "-x", tone.value])
-    if service is Service.VARDEFM:
+        exe, args, limit = _exe(service, s, file_exists, trusted), ["-t", "0", "-c", direwolf_conf, "-x", tone.value], seconds
+    elif service is Service.VARDEFM:
         cards = audio.cards() if cards is None else cards
-        return LaunchSpec(_exe(service, s, file_exists, trusted),
-                          ["tone", "--audio-out", audio.listed_name_for(s.audio_output, cards),
-                           "--out-channel", s.audio_out_channel.value, "--ptt", s.vardefm_ptt,
-                           "--freq", str(freq_hz), "--level", num(level), "--seconds", str(seconds)])
-    raise LaunchError(f"{service.title} has no tone command. Use the transmit test.")
+        exe = _exe(service, s, file_exists, trusted)
+        args = ["tone", "--audio-out", audio.listed_name_for(s.audio_output, cards),
+                "--out-channel", s.audio_out_channel.value, "--ptt", s.vardefm_ptt,
+                "--freq", str(freq_hz), "--level", num(level), "--seconds", str(seconds)]
+        limit = seconds + TONE_BACKSTOP_SECONDS
+    else:
+        raise LaunchError(f"{service.title} has no tone command. Use the transmit test.")
+    t = next((p for p in TIMEOUT_PATHS if file_exists(p)), None)
+    if t is None:
+        raise LaunchError("coreutils `timeout` was not found, so the tone was not started (it would have no time limit).")
+    return LaunchSpec(t, ["--signal=INT", f"--kill-after={TONE_KILL_AFTER_SECONDS}", str(limit), exe, *args])
+
+
+#: System locations only: a `timeout` earlier in the user's PATH must not decide when the transmitter stops.
+TIMEOUT_PATHS = ("/usr/bin/timeout", "/bin/timeout")
+TONE_BACKSTOP_SECONDS = 3
+TONE_KILL_AFTER_SECONDS = 3

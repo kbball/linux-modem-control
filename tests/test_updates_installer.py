@@ -122,7 +122,34 @@ def test_update_scripts_use_upstream_checksums_not_the_pins():
 def test_hostile_tags_are_refused_everywhere(tag):
     for svc in (Service.PAT, Service.VARDEFM, Service.DATA2G, Service.MERCURY, Service.DIREWOLF, Service.RIGCTLD):
         s = installer.script_for(svc, updates.UpdateInfo(updates.SOURCES[0], v("1.0"), v("1.1"), tag))
-        assert "Refusing to install" in s and "curl" not in s and tag not in s.replace(installer.HEAD, "")
+        body = s.replace(installer.HEAD, "")
+        assert "Refusing to install" in s and "fetch" not in body and "curl" not in body and tag not in body
+
+
+def test_root_steps_ignore_programs_earlier_in_path(tmp_path):
+    """A fake `ls`, `pkexec` or `apt-get` in ~/.local/bin must never be what runs as root."""
+    planted = tmp_path / "ls"
+    planted.write_text("#!/bin/sh\necho planted\n")
+    planted.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    r = subprocess.run(["/bin/bash", "-c", installer.HEAD + "type ls >/dev/null; sys_cmd ls"],
+                       capture_output=True, text=True, env=env, check=True)
+    assert r.stdout.strip() in ("/bin/ls", "/usr/bin/ls")
+    r = subprocess.run(["/bin/bash", "-c", installer.HEAD + "as_root no-such-program-xyz"],
+                       capture_output=True, text=True, env=env, check=False)
+    assert r.returncode == 1 and "not found in the system folders" in r.stdout
+    assert 'pkexec "$@"' not in installer.HEAD and 'sudo "$@"' not in installer.HEAD
+
+
+def test_downloads_are_https_only():
+    for svc in Service:
+        for upd in (None, info(svc, "v9.9.9") if any(x.service is svc for x in updates.SOURCES) else None):
+            body = installer.script_for(svc, upd).replace(installer.HEAD, "").replace(installer.GH_DIGEST, "")
+            assert "curl" not in body
+            if svc is Service.MERCURY:
+                assert "protocol.allow=never -c protocol.https.allow=always" in body
+    assert "--proto '=https' --proto-redir '=https'" in installer.HEAD
+    assert "curl" not in installer.GH_DIGEST
 
 
 def test_spec_runs_bash():

@@ -111,14 +111,65 @@ def test_is_trusted_program(tmp_path):
 
 
 def test_tones(settings, cards):
-    d = launch.tone_spec(Service.DIREWOLF, settings, DirewolfTone.MARK, direwolf_conf="/c/dw", cards=cards,
+    d = launch.tone_spec(Service.DIREWOLF, settings, DirewolfTone.MARK, seconds=5, direwolf_conf="/c/dw", cards=cards,
                          file_exists=ALWAYS, trusted=ALWAYS)
-    assert d.arguments == ["-t", "0", "-c", "/c/dw", "-x", "m"]
+    # Under timeout, so the transmitter is released on time even if the app is gone.
+    assert d.executable == "/usr/bin/timeout"
+    assert d.arguments[:3] == ["--signal=INT", "--kill-after=3", "5"] and d.arguments[3].endswith("/direwolf")
+    assert d.arguments[4:] == ["-t", "0", "-c", "/c/dw", "-x", "m"]
     v = launch.tone_spec(Service.VARDEFM, settings, seconds=7, freq_hz=1500, level=0.5, cards=cards,
                          file_exists=ALWAYS, trusted=ALWAYS)
-    assert v.arguments[0] == "tone" and v.arguments[-8:] == ["--ptt", "cm108", "--freq", "1500", "--level", "0.5", "--seconds", "7"]
+    assert v.arguments[2] == "10"   # VardeFM ends itself after 7 s; the limit is a backstop
+    assert v.arguments[4] == "tone" and v.arguments[-8:] == ["--ptt", "cm108", "--freq", "1500", "--level", "0.5", "--seconds", "7"]
     with pytest.raises(LaunchError, match="no tone command"):
         launch.tone_spec(Service.MERCURY, settings, cards=cards)
+
+
+def test_tone_uses_only_the_system_timeout_and_refuses_without_one(settings, cards):
+    present = {"/bin/timeout", "/home/u/.local/bin/direwolf"}
+    d = launch.tone_spec(Service.DIREWOLF, settings, cards=cards, file_exists=lambda p: p in present or p.endswith("direwolf"),
+                         trusted=ALWAYS)
+    assert d.executable == "/bin/timeout"
+    with pytest.raises(LaunchError, match="timeout"):
+        launch.tone_spec(Service.DIREWOLF, settings, cards=cards, file_exists=lambda p: "timeout" not in p, trusted=ALWAYS)
+
+
+def test_symlink_in_an_unsafe_folder_is_not_trusted(tmp_path):
+    good, evil = tmp_path / "good", tmp_path / "evil"
+    good.mkdir()
+    evil.mkdir()
+    prog = good / "prog"
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    link = evil / "prog"
+    link.symlink_to(prog)
+    assert launch.is_trusted_program(str(link))
+    evil.chmod(0o777)            # others could repoint the link after the check, though the target is fine
+    assert not launch.is_trusted_program(str(link))
+    evil.chmod(0o755)
+    good.chmod(0o775)            # a group-writable folder on the way to the target
+    assert not launch.is_trusted_program(str(link))
+    good.chmod(0o755)
+
+
+def test_an_unsafe_folder_higher_up_is_not_trusted(tmp_path):
+    sub = tmp_path / "a" / "b"
+    sub.mkdir(parents=True)
+    prog = sub / "prog"
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    assert launch.is_trusted_program(str(prog))
+    (tmp_path / "a").chmod(0o777)   # whoever can write here can rename b and put their own in its place
+    assert not launch.is_trusted_program(str(prog))
+    (tmp_path / "a").chmod(0o755)
+
+
+def test_find_ignores_relative_path_entries(monkeypatch):
+    monkeypatch.setenv("PATH", ".:bin::/opt/tools")
+    monkeypatch.setattr(launch, "search_dirs", lambda: [])
+    seen = []
+    launch.find("pat", "", lambda p: seen.append(p) or False, ALWAYS)
+    assert seen == ["/opt/tools/pat"]
 
 
 def test_num_formatting():

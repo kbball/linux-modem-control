@@ -28,12 +28,25 @@ DATA2G_SHA = {"x86_64": "cd6d8f295fb5d0957b719b39aae2aacc9b442da3a0cf889ef9e1b0d
 HEAD = """set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 BIN="$HOME/.local/bin"; mkdir -p "$BIN"
-as_root() {
-  if [ "$(id -u)" -eq 0 ]; then "$@"
-  elif command -v pkexec >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then pkexec "$@"
-  elif [ -t 0 ] && command -v sudo >/dev/null; then sudo "$@"
-  else echo "Root is needed for this step. Run it in a terminal:  sudo $*"; return 1; fi
+# sys_cmd <name>: the program's absolute path in the system folders only. Anything run as root (and pkexec and
+# sudo themselves, which ask for the password) is looked up here, never through the PATH above, where a program
+# in ~/.local/bin or ~/go/bin would come first.
+sys_cmd() {
+  local p
+  p="$(PATH=/usr/sbin:/usr/bin:/sbin:/bin; hash -r; command -v -- "$1")" || return 1
+  case "$p" in /*) printf '%s\\n' "$p" ;; *) return 1 ;; esac
 }
+as_root() {
+  local exe pk su
+  exe="$(sys_cmd "$1")" || { echo "$1 was not found in the system folders."; return 1; }
+  shift
+  if [ "$(id -u)" -eq 0 ]; then "$exe" "$@"
+  elif pk="$(sys_cmd pkexec)" && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then "$pk" "$exe" "$@"
+  elif [ -t 0 ] && su="$(sys_cmd sudo)"; then "$su" "$exe" "$@"
+  else echo "Root is needed for this step. Run it in a terminal:  sudo $exe $*"; return 1; fi
+}
+# fetch: HTTPS only, redirects included (curl otherwise follows a redirect to plain http).
+fetch() { curl --proto '=https' --proto-redir '=https' -fsSL "$@"; }
 # pkg <apt name> <dnf name> <pacman name> [upgrade]: install (or upgrade) a distribution package.
 pkg() {
   if command -v apt-get >/dev/null; then
@@ -79,7 +92,7 @@ def script_for(service: Service, update: UpdateInfo | None = None) -> str:
 tag="v{plain}"; name="pat_{plain}_linux_${{arch}}.tar.gz"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 echo "Downloading Pat {plain}"
-curl -fsSL -o "$tmp/$name" "https://github.com/la5nta/pat/releases/download/$tag/$name"
+fetch -o "$tmp/$name" "https://github.com/la5nta/pat/releases/download/$tag/$name"
 {sha_lookup}echo "$sha  $tmp/$name" | sha256sum -c -
 mkdir "$tmp/x" && tar -xzf "$tmp/$name" -C "$tmp/x"
 bin="$(find "$tmp/x" -type f -name pat | head -1)"
@@ -91,14 +104,14 @@ echo "installed $BIN/pat"
         ver = (tag or "v" + VARDEFM_VERSION)
         plain = ver.lstrip("vV")
         sha_lookup = "" if not update else (
-            'curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt"\n'
+            'fetch -o "$tmp/checksums.txt" "$base/checksums.txt"\n'
             'sha="$(awk -v n="$name" \'$2 == n { print $1 }\' "$tmp/checksums.txt")"\n'
             '[ -n "$sha" ] || { echo "checksums.txt lists no checksum for $name"; exit 1; }\n')
         return (HEAD + unpinned + _arch_case({"x86_64": "amd64", "aarch64": "arm64"}, VARDEFM_SHA, update is None) + f"""
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 base="https://github.com/notepid/vardeFM/releases/download/v{plain}"
 name="vardefm_{plain}_linux_${{arch}}.tar.gz"
-curl -fsSL -o "$tmp/$name" "$base/$name"
+fetch -o "$tmp/$name" "$base/$name"
 {sha_lookup}echo "$sha  $tmp/$name" | sha256sum -c -
 mkdir "$tmp/x" && tar -xzf "$tmp/$name" -C "$tmp/x"
 bin="$(find "$tmp/x" -type f -name vardefm | head -1)"
@@ -114,7 +127,7 @@ echo "installed $BIN/vardefm"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 name="data2g-{ver}-linux-${{arch}}.tar.gz"
 echo "Downloading Data2G {ver} (about 190 MB)"
-curl -fsSL -o "$tmp/$name" "https://github.com/arodland/Data2G/releases/download/v{ver}/$name"
+fetch -o "$tmp/$name" "https://github.com/arodland/Data2G/releases/download/v{ver}/$name"
 {sha_lookup}echo "$sha  $tmp/$name" | sha256sum -c -
 dest="$HOME/.local/share/linux-modem-control/data2g/{ver}"
 rm -rf "$dest"; mkdir -p "$dest"
@@ -144,7 +157,7 @@ fi
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 echo "Building Mercury {label}"
 git init -q "$tmp/src"
-git -C "$tmp/src" fetch -q --depth 1 https://github.com/Rhizomatica/mercury.git {ref}
+git -c protocol.allow=never -c protocol.https.allow=always -C "$tmp/src" fetch -q --depth 1 https://github.com/Rhizomatica/mercury.git {ref}
 git -C "$tmp/src" checkout -q FETCH_HEAD
 {check}
 make -C "$tmp/src" -j"$(nproc)" >"$tmp/build.log" 2>&1 || {{ tail -n 30 "$tmp/build.log"; echo "Mercury build failed"; exit 1; }}
@@ -156,7 +169,7 @@ echo "installed $BIN/mercury"
 
 
 GH_DIGEST = """gh_digest() { # repo tag asset -> the SHA-256 GitHub records for a release asset, over TLS
-  curl -fsSL "https://api.github.com/repos/$1/releases/tags/$2" | python3 -c 'import json,sys; n=sys.argv[1]; print(next((a["digest"][7:] for a in json.load(sys.stdin)["assets"] if a["name"]==n and a.get("digest","").startswith("sha256:")), ""))' "$3"
+  fetch "https://api.github.com/repos/$1/releases/tags/$2" | python3 -c 'import json,sys; n=sys.argv[1]; print(next((a["digest"][7:] for a in json.load(sys.stdin)["assets"] if a["name"]==n and a.get("digest","").startswith("sha256:")), ""))' "$3"
 }
 """
 

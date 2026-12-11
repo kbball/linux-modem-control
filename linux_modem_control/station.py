@@ -335,12 +335,16 @@ class Station:
 
     def shutdown(self, timeout: float = 4.0) -> None:
         """Stop everything and wait (briefly) for the programs to exit: a modem must never be left running with PTT
-        keyed. `ManagedProcess.stop` escalates to SIGKILL on its own after its grace period."""
+        keyed. The SIGTERM/SIGKILL escalation in `ManagedProcess` runs on timer threads that die with the app, so
+        anything still running at the deadline is killed here."""
         self.stop_all()
         deadline = time.monotonic() + timeout
         procs = [*self._procs.values(), *([self._tone_proc] if self._tone_proc is not None else [])]
         while time.monotonic() < deadline and any(getattr(p, "is_running", False) for p in procs):
             time.sleep(0.05)
+        for p in procs:
+            if getattr(p, "is_running", False) and hasattr(p, "kill"):
+                p.kill()
 
     def clear_log(self, service: Service) -> None:
         self.logs[service] = []
