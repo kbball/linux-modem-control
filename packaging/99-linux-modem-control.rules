@@ -1,0 +1,12 @@
+# Lets the logged-in desktop user key a radio through a CM108-style USB interface (DRA-50, Digirig, AIOC, ...).
+# These expose a hidraw device whose GPIO pin is PTT; by default only root can open it, so Direwolf's and VardeFM's
+# "PTT CM108" fail with "permission denied".
+#
+# Install:  sudo cp packaging/99-linux-modem-control.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+# Then unplug and replug the interface (and restart the modem).
+#
+# C-Media (0d8c) makes the CM108/CM119 chips; other USB devices stay untouched. `uaccess` grants the user who is
+# logged in at the console, so no group membership is needed. For a headless box, replace it with GROUP="plugdev", MODE="0660"
+# and add the user to plugdev.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", TAG+="uaccess"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Modem Control
+GenericName=Winlink modem control
+Comment=Install and run Pat, Direwolf, VardeFM, Mercury and Data2G for Winlink over amateur radio
+Exec=linux-modem-control gui
+Icon=linux-modem-control
+Terminal=false
+Categories=HamRadio;Network;
+Keywords=winlink;packet;ham;radio;direwolf;pat;
+StartupNotify=true
