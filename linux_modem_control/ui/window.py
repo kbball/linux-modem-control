@@ -77,7 +77,7 @@ class MainWindow(Adw.ApplicationWindow):
         side_scroll = Gtk.ScrolledWindow()
         side_scroll.set_child(self.sidebar)
         side_scroll.set_size_request(250, -1)
-        side_scroll.set_hscrollbar_policy(Gtk.PolicyType.NEVER)
+        side_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)  # GTK 4 has no set_hscrollbar_policy
         body.append(side_scroll)
         body.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 

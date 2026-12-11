@@ -145,6 +145,14 @@ def test_tnc_session_round_trip():
     assert lines == ["HELLO", "WORLD"]
     assert b"".join(got) == b"MYCALL W1AW\rDISCONNECT\r"
     srv.close()
+
+
+def test_is_listening_is_false_for_a_closed_port():
+    # No accept thread here: on Linux, close() does not stop a socket another thread is blocked in accept() on.
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
     assert not tnc.is_listening(port)
 
 

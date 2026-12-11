@@ -392,7 +392,9 @@ def test_presence_flags(store, cards):
 
 # ---- tests (transmit) ------------------------------------------------------------------------------------
 
-def test_transmit_tests_are_off_until_enabled(store):
+def test_transmit_tests_are_off_until_enabled(store, monkeypatch):
+    # Not the real tone_spec: that needs Direwolf and `timeout` installed on the machine running the tests.
+    monkeypatch.setattr("linux_modem_control.launch.tone_spec", lambda *a, **k: LaunchSpec("/bin/direwolf", ["-x", "a"]))
     stn = make(store)
     stn.start_tone(Service.DIREWOLF, seconds=5)
     assert "Allow transmitting tests" in stn.notice and not FakeProc.instances
