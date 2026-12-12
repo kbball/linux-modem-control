@@ -1,3 +1,4 @@
+import os
 import stat
 
 import pytest
@@ -174,3 +175,23 @@ def test_find_ignores_relative_path_entries(monkeypatch):
 
 def test_num_formatting():
     assert [launch.num(x) for x in (1.0, 0.15, -10.0, 0.4)] == ["1", "0.15", "-10", "0.4"]
+
+
+def test_rigctld_refuses_a_port_it_cannot_open(settings, cards, tmp_path):
+    port = tmp_path / "ttyUSB0"
+    port.write_text("")
+    port.chmod(0)
+    if os.access(port, os.R_OK | os.W_OK):
+        pytest.skip("running as root: permissions are not enforced")
+    settings.rig_device = str(port)
+    with pytest.raises(LaunchError, match="dialout group.*usermod -aG dialout"):
+        spec(Service.RIGCTLD, settings, cards, groups=lambda: {"audio"})
+    with pytest.raises(LaunchError, match="Another program"):
+        spec(Service.RIGCTLD, settings, cards, groups=lambda: {"dialout"})
+    port.chmod(0o600)
+    assert spec(Service.RIGCTLD, settings, cards, groups=lambda: set()).arguments[:2] == ["-m", str(settings.rig_model)]
+
+
+def test_rigctld_leaves_a_missing_port_to_rigctld(settings, cards):
+    settings.rig_device = "/dev/ttyUSB-not-there"
+    assert spec(Service.RIGCTLD, settings, cards).arguments

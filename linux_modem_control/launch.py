@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Callable
 
-from . import audio, paths
+from . import audio, hid, paths
 from .settings import (Data2gPTT, MercuryPTT, Service, Settings)
 
 
@@ -164,15 +164,31 @@ def _exe(service: Service, s: Settings, file_exists, trusted) -> str:
     return exe
 
 
+def _check_serial_access(device: str, groups: Callable[[], set[str]]) -> None:
+    """A port that exists but cannot be opened read-write makes rigctld fail with a wall of Hamlib log. Say why
+    and how to fix it instead. A missing port is left to rigctld (and the app's own "not connected" check)."""
+    if not os.path.exists(device) or os.access(device, os.R_OK | os.W_OK):
+        return
+    if "dialout" in groups():
+        fix = "Another program may have it open, or the udev rules block it."
+    else:
+        fix = ("Your account is not in the dialout group. Run: sudo usermod -aG dialout $USER, then log out and "
+               "back in (a new terminal is not enough).")
+    raise LaunchError(f"Permission denied opening {device}. {fix}")
+
+
 def spec_for(service: Service, s: Settings, *, direwolf_conf: str | None = None, pat_config: str | None = None,
              mercury_ini: str | None = None, cards: list[audio.Card] | None = None,
              file_exists: Callable[[str], bool] = is_executable,
-             trusted: Callable[[str], bool] = is_trusted_program) -> LaunchSpec:
+             trusted: Callable[[str], bool] = is_trusted_program,
+             groups: Callable[[], set[str]] = hid.user_groups) -> LaunchSpec:
     direwolf_conf = direwolf_conf or str(paths.direwolf_conf())
     pat_config = pat_config or str(paths.pat_config())
     mercury_ini = mercury_ini or str(paths.mercury_ini())
     if service is Service.RIGCTLD and not s.rig_device:
         raise LaunchError("Choose the radio's serial port in Rig Control settings first.")
+    if service is Service.RIGCTLD:
+        _check_serial_access(s.rig_device, groups)
     exe = _exe(service, s, file_exists, trusted)
     cards = audio.cards() if cards is None else cards
     if service is Service.DIREWOLF:

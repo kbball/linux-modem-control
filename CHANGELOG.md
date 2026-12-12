@@ -10,6 +10,7 @@ All notable changes are listed here, newest first. The format follows [Keep a Ch
 - CI: Python tests with an 80% coverage gate, shellcheck, and the real GTK window under Xvfb.
 
 ### Fixed
+- Starting Rig Control on a serial port the account cannot open (usually not in the `dialout` group) now stops with a clear message and the fix, instead of Hamlib's "Permission denied" log.
 - An installed copy (pipx or pip) showed version 0.0.0 because the `VERSION` file is not shipped inside the package. It now reads the package metadata, which is built from `VERSION`.
 - The app-menu launcher written by `make app-install` now uses the absolute path of `linux-modem-control`, so it starts from the menu even when the desktop session does not have `~/.local/bin` on its PATH. The icon cache is refreshed too.
 - `make app-install` failed with "No module named pip" on systems without pip. It now uses pipx (with system site packages, so the distribution's GTK bindings are visible) when present, falls back to `pip --user`, and otherwise says which package to install. It runs `pipx ensurepath` and warns when `~/.local/bin` is not on your PATH.
